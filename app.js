@@ -31,7 +31,10 @@ const fontsLoaded = Promise.all(Object.values(FONTS).map((f) => document.fonts.l
 const COLORS = ['#ffffff', '#111111', '#fbf3a6', '#f7e7ce', '#f6c1cc', '#c9d8b6', '#a8c6e8', '#e8a87c'];
 
 const ANIMS = { none: 'Sin animación', typewriter: 'Máquina de escribir', drag: 'Arrastrar + clic', pop: 'Pop', fade: 'Aparecer suave', slide: 'Subir' };
-const SOUNDS = { auto: 'Automático', none: 'Ninguno', key: 'Teclas', mouse: 'Clic de ratón', click: 'Click', pop: 'Pop', whoosh: 'Whoosh', shimmer: 'Brillo', shutter: 'Cámara de fotos', ding: 'Ding' };
+const SOUNDS = { auto: 'Automático', none: 'Ninguno', key: 'Teclas', mouse: 'Clic de ratón', click: 'Click', pop: 'Pop', whoosh: 'Whoosh', shimmer: 'Brillo', shutter: 'Cámara de fotos', ding: 'Ding', clink: 'Clinc (vaso)', bell: 'Campanita', bubble: 'Burbuja', door: 'Puerta' };
+// Sonidos para cada clip (sin necesidad de texto)
+const CLIP_SOUNDS = { none: 'Sin sonido', door: '🚪 Puerta', typing: '⌨️ Teclear (todo el trozo)', clink: '🥂 Clinc (vaso)', ding: '🔔 Ding', bell: '✨ Campanita', pop: '🫧 Pop', bubble: '💧 Burbuja', click: '👆 Click', mouse: '🖱 Clic de ratón', whoosh: '💨 Whoosh', shimmer: '🌟 Brillo', shutter: '📸 Cámara de fotos', pour: '🫗 Verter (todo el trozo)' };
+const CLIP_SOUND_WHEN = { start: 'Al empezar', middle: 'A la mitad', end: 'Al terminar' };
 const AUTO_SOUND = { typewriter: 'key', drag: 'mouse', pop: 'pop', fade: 'shimmer', slide: 'whoosh', none: 'click' };
 const ANIM_LEN = { pop: 0.28, fade: 0.35, slide: 0.35, drag: 0.85 };
 
@@ -211,7 +214,8 @@ const speed = () => (settings.slow === '1' ? 0.8 : 1);
 const srcLen = () => parseFloat(settings.shotLen) * speed();
 
 function shotCount(clip) {
-  if (settings.shotsPerClip !== 'auto') return parseInt(settings.shotsPerClip, 10);
+  if (clip.count && clip.count !== 'auto') return parseInt(clip.count, 10);
+  if (clip.count !== 'auto' && settings.shotsPerClip !== 'auto') return parseInt(settings.shotsPerClip, 10);
   const usable = clip.duration - 0.6;
   if (clip.activity < 1.2 || usable < srcLen() * 2.2) return 1;   // plano quieto o muy corto
   return usable < srcLen() * 6 ? 2 : 3;
@@ -532,7 +536,49 @@ function sfx(ctx, kind, t) {
     case 'shimmer': [1318.5, 1760, 2637, 3520].forEach((fq, i) => tone(ctx, t + i * 0.035, fq, 0.6, 0.12)); break;
     case 'shutter': burst(ctx, t, 0.04, 'bandpass', 1800, 1, 0.9); burst(ctx, t + 0.09, 0.05, 'bandpass', 1300, 1, 0.7); break;
     case 'ding': tone(ctx, t, 1568, 0.9, 0.3); tone(ctx, t, 3136, 0.5, 0.08); break;
+    case 'clink': [2630, 4110, 5890].forEach((fq, i) => tone(ctx, t, fq, 0.55 - i * 0.12, 0.16)); [2630, 4110].forEach((fq) => tone(ctx, t + 0.09, fq * 1.01, 0.35, 0.06)); break;
+    case 'bell': tone(ctx, t, 2637, 1.1, 0.18); tone(ctx, t, 5274, 0.6, 0.05); tone(ctx, t + 0.12, 3136, 0.9, 0.12); break;
+    case 'bubble': tone(ctx, t, 320, 0.09, 0.5, 'sine', 950); break;
+    case 'door': burst(ctx, Math.max(0, t - 0.14), 0.02, 'bandpass', 2600, 4, 0.5); tone(ctx, t, 85, 0.3, 0.9, 'sine', 48); burst(ctx, t, 0.22, 'lowpass', 450, 0.7, 0.8); break;
+    case 'pour': {
+      const dur = 1.2;
+      const n = ctx.createBufferSource(); n.buffer = noiseBuf(ctx, dur);
+      const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 6;
+      bp.frequency.setValueAtTime(500, t); bp.frequency.linearRampToValueAtTime(1500, t + dur);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.5, t + 0.1); g.gain.setValueAtTime(0.5, t + dur - 0.2); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      n.connect(bp).connect(g).connect(ctx.destination); n.start(t); n.stop(t + dur);
+      break;
+    }
   }
+}
+
+// Sonido elegido para cada clip: suena en su primer trozo (al empezar, a la mitad o al terminar)
+function clipSoundEvents(tl) {
+  const ev = [];
+  for (const clip of clips) {
+    if (!clip.sfx || clip.sfx === 'none') continue;
+    const shotsOf = tl.body.filter((s) => s.clip === clip);
+    if (!shotsOf.length) continue;
+    const t0 = shotsOf[0].t0, last = shotsOf[shotsOf.length - 1], t1 = last.t0 + last.frames / FPS;
+    if (clip.sfx === 'typing') {
+      for (let t = t0 + 0.03; t < t1 - 0.05; t += 0.07 + Math.random() * 0.06) ev.push({ t, kind: 'key' });
+    } else if (clip.sfx === 'pour') {
+      ev.push({ t: t0, kind: 'pour' });
+    } else {
+      const when = clip.sfxWhen || 'start';
+      const t = when === 'start' ? t0 + 0.02 : when === 'middle' ? (t0 + t1) / 2 : Math.max(t0, t1 - 0.12);
+      ev.push({ t, kind: clip.sfx });
+    }
+  }
+  return ev;
+}
+
+function previewClipSound(clip) {
+  const ctx = audioCtx();
+  const t = ctx.currentTime + 0.05;
+  if (clip.sfx === 'typing') for (let i = 0; i < 10; i++) sfx(ctx, 'key', t + i * 0.09);
+  else if (clip.sfx && clip.sfx !== 'none') sfx(ctx, clip.sfx, t);
 }
 
 async function renderFx(total, events) {
@@ -612,6 +658,28 @@ function renderClipList() {
       meta.appendChild(inp);
     }
     if (clip.ready) {
+      const opts = el('div', { className: 'clip-opts' });
+      const cnt = el('div', { className: 'mini-seg' });
+      const cur = clip.count || 'global';
+      [['global', 'Auto'], ['1', '1'], ['2', '2'], ['3', '3'], ['4', '4']].forEach(([v, t]) => {
+        const b = el('button', { textContent: t });
+        b.setAttribute('aria-pressed', String(cur === v));
+        b.onclick = () => { clip.count = v === 'global' ? undefined : v; clip.starts = chooseStarts(clip); renderClipList(); drawStage(); };
+        cnt.appendChild(b);
+      });
+      opts.append(el('span', { className: 'mini-label', textContent: 'Trozos' }), cnt);
+      const snd = el('select', { className: 'mini-select' });
+      for (const [v, t] of Object.entries(CLIP_SOUNDS)) { const o = el('option', { value: v, textContent: t }); if ((clip.sfx || 'none') === v) o.selected = true; snd.appendChild(o); }
+      const when = el('select', { className: 'mini-select' });
+      for (const [v, t] of Object.entries(CLIP_SOUND_WHEN)) { const o = el('option', { value: v, textContent: t }); if ((clip.sfxWhen || 'start') === v) o.selected = true; when.appendChild(o); }
+      const play = el('button', { className: 'icon-btn', textContent: '▶︎', ariaLabel: 'Escuchar sonido' });
+      const syncWhen = () => { when.hidden = !clip.sfx || clip.sfx === 'none' || clip.sfx === 'typing' || clip.sfx === 'pour'; play.hidden = !clip.sfx || clip.sfx === 'none'; };
+      snd.onchange = () => { clip.sfx = snd.value; syncWhen(); previewClipSound(clip); };
+      when.onchange = () => { clip.sfxWhen = when.value; };
+      play.onclick = () => previewClipSound(clip);
+      syncWhen();
+      opts.append(el('span', { className: 'mini-label', textContent: 'Sonido' }), el('div', { className: 'snd-row' }, [snd, when, play]));
+      meta.appendChild(opts);
       const det = document.createElement('details');
       const sum = document.createElement('summary');
       sum.textContent = 'Ajustar trozos';
@@ -1083,7 +1151,7 @@ async function render() {
 
     // 3) Sonidos
     setProgress((shots.length + 1) / steps, 'Añadiendo sonidos…');
-    const events = soundEvents(instances);
+    const events = [...soundEvents(instances), ...clipSoundEvents(tl)];
     if (settings.whoosh === '1') tl.body.forEach((s) => { if (s.t0 > 0) events.push({ t: s.t0, kind: 'whoosh' }); });
     await ffmpeg.writeFile('fx.wav', await renderFx(total, events));
     temp.push('fx.wav');
