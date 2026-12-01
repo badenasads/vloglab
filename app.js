@@ -39,7 +39,7 @@ const ANIM_LEN = { pop: 0.28, fade: 0.35, slide: 0.35, drag: 0.85 };
 // Estado
 // =====================================================================
 const DEFAULTS = {
-  shotLen: '0.4', shotsPerClip: 'auto', zoomAlt: '1', slow: '0', look: 'natural',
+  shotLen: '0.4', shotsPerClip: 'auto', zoomAlt: '0', slow: '0', look: 'natural', quality: 'hd', fit: 'cover',
   intro: '1', introCount: 'auto', whoosh: '0', origAudio: 'off',
 };
 const settings = { ...DEFAULTS };
@@ -55,7 +55,9 @@ function defaultLayers() {
 }
 
 try {
-  Object.assign(settings, JSON.parse(localStorage.getItem('vloglab-settings-v2') || '{}'));
+  const v3 = localStorage.getItem('vloglab-settings-v3');
+  if (v3) Object.assign(settings, JSON.parse(v3));
+  else Object.assign(settings, JSON.parse(localStorage.getItem('vloglab-settings-v2') || '{}'), { zoomAlt: '0' });
   const saved = JSON.parse(localStorage.getItem('vloglab-layers-v2') || 'null');
   if (Array.isArray(saved)) layers = saved.map((l) => ({ ...l, id: nextLayerId++, startClip: 'start' }));
   else layers = defaultLayers();
@@ -63,7 +65,7 @@ try {
 
 function save() {
   try {
-    localStorage.setItem('vloglab-settings-v2', JSON.stringify(settings));
+    localStorage.setItem('vloglab-settings-v3', JSON.stringify(settings));
     const keep = layers.filter((l) => l.type !== 'photo').map(({ id, img, startClip, ...rest }) => rest);
     localStorage.setItem('vloglab-layers-v2', JSON.stringify(keep));
   } catch {}
@@ -134,6 +136,7 @@ async function readRecordedTimeNow(clip) {
     const path = await ensureInput(clip);
     await run(['-hide_banner', '-i', path]);
     const text = logLines.join('\n');
+    clip.hdr = /arib-std-b67|smpte2084/i.test(text);
     const apple = text.match(/creationdate\s*:\s*(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)/i);
     if (apple) return { h: +apple[4], m: +apple[5], sortKey: Date.UTC(+apple[1], +apple[2] - 1, +apple[3], +apple[4], +apple[5]) };
     const ct = text.match(/creation_time\s*:\s*(\S+)/);
@@ -177,6 +180,7 @@ async function analyzeClip(clip) {
   v.src = clip.url;
   await waitEvent(v, 'loadedmetadata');
   clip.duration = v.duration;
+  clip.vw = v.videoWidth; clip.vh = v.videoHeight;
   try { await v.play(); v.pause(); } catch {}
   const sw = 36, sh = 64;
   const c = document.createElement('canvas'); c.width = sw; c.height = sh;
@@ -250,7 +254,7 @@ function buildTimeline() {
   ready.forEach((clip) => {
     clip.starts.forEach((s, k) => {
       const len = Math.max(0.15, Math.min(L, (clip.duration - s) / sp));
-      body.push({ kind: 'body', clip, start: s, frames: Math.max(2, Math.round(len * FPS)), speed: sp, zoom: settings.zoomAlt === '1' && k % 2 === 1 ? 1.22 : 1 });
+      body.push({ kind: 'body', clip, start: s, frames: Math.max(2, Math.round(len * FPS)), speed: sp, zoom: settings.zoomAlt === '1' && k % 2 === 1 ? 1.12 : 1 });
     });
   });
   if (settings.intro === '1' && ready.length) {
@@ -470,10 +474,11 @@ function drawLayer(ctx, l, text, st = {}) {
   return { x: l.x * W - box.w / 2, y: l.y * H - box.h / 2, w: box.w, h: box.h };
 }
 
-function renderOverlayState(active, t) {
+function renderOverlayState(active, t, out) {
   const c = document.createElement('canvas');
-  c.width = W; c.height = H;
+  c.width = out.w; c.height = out.h;
   const ctx = c.getContext('2d');
+  ctx.scale(out.w / W, out.h / H);
   for (const inst of active) drawLayer(ctx, inst.layer, inst.text, animState(inst, t));
   return new Promise((res) => c.toBlob(async (b) => res(new Uint8Array(await b.arrayBuffer())), 'image/png'));
 }
@@ -596,8 +601,10 @@ function renderClipList() {
     meta.className = 'meta';
     const name = document.createElement('div');
     name.className = 'name';
-    name.textContent = clip.error ? `⚠︎ ${clip.error}` : clip.ready ? `Clip ${idx + 1} · ${clip.duration.toFixed(1)} s · ${clip.starts.length} ${clip.starts.length === 1 ? 'trozo' : 'trozos'}` : `Clip ${idx + 1} · analizando…`;
+    name.textContent = clip.error ? `⚠︎ ${clip.error}` : clip.ready ? `Clip ${idx + 1} · ${clip.duration.toFixed(1)} s · ${clip.starts.length} ${clip.starts.length === 1 ? 'trozo' : 'trozos'} · ${qualityName(clip)}` : `Clip ${idx + 1} · analizando…`;
     meta.appendChild(name);
+    if (clip.ready && Math.min(clip.vw, clip.vh) < 1000) meta.appendChild(el('div', { className: 'name', style: 'color:var(--danger);white-space:normal', textContent: 'Este clip llegó en baja calidad. Mira el consejo de abajo del todo.' }));
+    if (clip.hdr) meta.appendChild(el('div', { className: 'name', style: 'white-space:normal', textContent: 'Vídeo HDR: los colores pueden verse algo más apagados.' }));
     if (hasClock()) {
       const inp = document.createElement('input');
       inp.type = 'text'; inp.value = clip.text; inp.maxLength = 40; inp.placeholder = 'Hora o texto de este clip';
@@ -648,8 +655,14 @@ async function drawThumb(clip, canvas, t) {
   drawCover(canvas.getContext('2d'), v, canvas.width, canvas.height, 1);
 }
 
+function qualityName(clip) {
+  const s = Math.min(clip.vw, clip.vh);
+  return s >= 2000 ? '4K' : s >= 1000 ? '1080p' : s >= 700 ? '720p' : `${s}p`;
+}
+
 function drawCover(ctx, v, cw, ch, zoom) {
-  const r = Math.max(cw / v.videoWidth, ch / v.videoHeight) * zoom;
+  if (settings.fit === 'contain') { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, cw, ch); }
+  const r = (settings.fit === 'contain' ? Math.min(cw / v.videoWidth, ch / v.videoHeight) : Math.max(cw / v.videoWidth, ch / v.videoHeight) * zoom);
   const dw = v.videoWidth * r, dh = v.videoHeight * r;
   ctx.drawImage(v, (cw - dw) / 2, (ch - dh) / 2, dw, dh);
 }
@@ -968,6 +981,15 @@ function setProgress(frac, text) {
   $('progressText').textContent = text;
 }
 
+// Misma resolución que tus clips (hasta 1080×1920). «Rápida» = 720p.
+function outputSize() {
+  if (settings.quality === 'fast') return { w: 720, h: 1280, crf: '20', preset: 'ultrafast' };
+  const ready = clips.filter((c) => c.ready && c.vw);
+  const short = ready.length ? Math.max(...ready.map((c) => Math.min(c.vw, c.vh))) : 1080;
+  const w = Math.max(720, Math.min(1080, Math.round(short / 2) * 2));
+  return { w, h: Math.round((w * 16) / 9 / 2) * 2, crf: '16', preset: 'superfast' };
+}
+
 async function render() {
   if (busy) return;
   busy = true; updateRenderBtn();
@@ -981,23 +1003,67 @@ async function render() {
     await fontsLoaded;
     const tl = buildTimeline();
     if (!tl.shots.length) throw new Error('Añade al menos un clip.');
-    const { shots, totalFrames, total } = tl;
+    const { shots, total } = tl;
+    const out = outputSize();
     const look = LOOKS[settings.look] || '';
     const wantOrig = settings.origAudio !== 'off';
     const vol = settings.origAudio === 'low' ? 0.3 : 0.9;
-    const steps = shots.length + 4;
+    const steps = shots.length + 2;
+    const instances = layerInstances(tl);
+    const pngCache = new Map();
 
-    // 1) Cada plano (intro + cuerpo) por separado
+    // Textos y fotos de un plano → lista de imágenes con su duración
+    async function overlayFor(sh, i) {
+      const runs = [];
+      let prevKey = null;
+      for (let f = sh.f0; f < sh.f0 + sh.frames; f++) {
+        const t = f / FPS;
+        const active = instances.filter((x) => t >= x.t0 - 1e-6 && t < x.t1 - 1e-6);
+        const key = active.map((x) => `${x.key}:${animState(x, t).key}`).join('|');
+        if (key === prevKey) runs[runs.length - 1].frames++;
+        else { runs.push({ key, t, active, frames: 1 }); prevKey = key; }
+      }
+      if (runs.length === 1 && runs[0].key === '') return null;
+      const lines = ['ffconcat version 1.0'];
+      for (const r of runs) {
+        if (!pngCache.has(r.key)) {
+          const name = `o${pngCache.size}.png`;
+          await ffmpeg.writeFile(name, await renderOverlayState(r.active, r.t, out));
+          temp.push(name);
+          pngCache.set(r.key, name);
+        }
+        lines.push(`file '${pngCache.get(r.key)}'`, `duration ${(r.frames / FPS).toFixed(6)}`);
+      }
+      lines.push(`file '${pngCache.get(runs[runs.length - 1].key)}'`);
+      const name = `ovl${i}.txt`;
+      await ffmpeg.writeFile(name, lines.join('\n'));
+      temp.push(name);
+      return name;
+    }
+
+    // 1) Cada plano se comprime UNA sola vez, ya con sus textos y fotos
     for (let i = 0; i < shots.length; i++) {
       const sh = shots[i];
       const label = sh.kind === 'intro' ? `Intro: flash ${i + 1}` : `Plano ${i + 1} de ${shots.length}`;
       setProgress(i / steps, `${label}…`);
+      const onProg = ({ progress }) => { if (progress >= 0 && progress <= 1) setProgress((i + progress) / steps, `${label}…`); };
       const input = await ensureInput(sh.clip);
       const srcDur = ((sh.frames / FPS) * sh.speed + 0.15).toFixed(3);
-      const zw = Math.round((W * sh.zoom) / 2) * 2, zh = Math.round((H * sh.zoom) / 2) * 2;
-      const vf = `scale=${zw}:${zh}:force_original_aspect_ratio=increase:flags=bilinear,crop=${W}:${H},setsar=1,${look ? look + ',' : ''}setpts=(PTS-STARTPTS)/${sh.speed},fps=${FPS},format=yuv420p`;
-      await runOrThrow(['-hide_banner', '-ss', sh.start.toFixed(3), '-t', srcDur, '-i', input, '-vf', vf, '-frames:v', String(sh.frames), '-an',
-        '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '20', '-r', String(FPS), '-video_track_timescale', '15360', `shot${i}.mp4`], label);
+      const even = (x) => Math.round(x / 2) * 2;
+      const fill = settings.fit === 'contain'
+        ? `scale=${out.w}:${out.h}:force_original_aspect_ratio=decrease:flags=bicubic,pad=${out.w}:${out.h}:(ow-iw)/2:(oh-ih)/2:color=black`
+        : `scale=${even(out.w * sh.zoom)}:${even(out.h * sh.zoom)}:force_original_aspect_ratio=increase:flags=bicubic,crop=${out.w}:${out.h}`;
+      let fc = `[0:v]${fill},setsar=1,${look ? look + ',' : ''}setpts=(PTS-STARTPTS)/${sh.speed},fps=${FPS}`;
+      const args = ['-hide_banner', '-ss', sh.start.toFixed(3), '-t', srcDur, '-i', input];
+      const ovl = await overlayFor(sh, i);
+      if (ovl) {
+        args.push('-f', 'concat', '-safe', '0', '-i', ovl);
+        fc += `[v];[1:v]fps=${FPS},format=rgba[ov];[v][ov]overlay=0:0:eof_action=pass:format=auto,format=yuv420p[o]`;
+      } else fc += ',format=yuv420p[o]';
+      args.push('-filter_complex', fc, '-map', '[o]', '-frames:v', String(sh.frames), '-an',
+        '-c:v', 'libx264', '-preset', out.preset, '-crf', out.crf, '-r', String(FPS), '-video_track_timescale', '15360', `shot${i}.mp4`);
+      ffmpeg.on('progress', onProg);
+      try { await runOrThrow(args, label); } finally { ffmpeg.off('progress', onProg); }
       temp.push(`shot${i}.mp4`);
       if (wantOrig) {
         const a = `a${i}.wav`, dur = (sh.frames / FPS).toFixed(3);
@@ -1008,83 +1074,30 @@ async function render() {
       }
     }
 
-    // 2) Unir planos
+    // 2) Unir planos (sin volver a comprimir)
     setProgress(shots.length / steps, 'Uniendo los planos…');
     await ffmpeg.writeFile('list.txt', shots.map((_, i) => `file 'shot${i}.mp4'`).join('\n'));
     temp.push('list.txt');
     await runOrThrow(['-hide_banner', '-f', 'concat', '-safe', '0', '-i', 'list.txt', '-c', 'copy', 'video.mp4'], 'unir planos');
     temp.push('video.mp4');
 
-    // 3) Textos y fotos animados → secuencia de imágenes
-    setProgress((shots.length + 1) / steps, 'Dibujando textos y fotos…');
-    const instances = layerInstances(tl);
-    let hasOverlay = instances.length > 0;
-    if (hasOverlay) {
-      const runs = [];
-      let prevKey = null;
-      for (let f = 0; f < totalFrames; f++) {
-        const t = f / FPS;
-        const active = instances.filter((i) => t >= i.t0 - 1e-6 && t < i.t1 - 1e-6);
-        const key = active.map((i) => `${i.key}:${animState(i, t).key}`).join('|');
-        if (key === prevKey) runs[runs.length - 1].frames++;
-        else { runs.push({ key, t, active, frames: 1 }); prevKey = key; }
-      }
-      const cache = new Map();
-      const lines = ['ffconcat version 1.0'];
-      for (const r of runs) {
-        if (!cache.has(r.key)) {
-          const name = `o${cache.size}.png`;
-          await ffmpeg.writeFile(name, await renderOverlayState(r.active, r.t));
-          temp.push(name);
-          cache.set(r.key, name);
-        }
-        lines.push(`file '${cache.get(r.key)}'`, `duration ${(r.frames / FPS).toFixed(6)}`);
-      }
-      lines.push(`file '${cache.get(runs[runs.length - 1].key)}'`);
-      await ffmpeg.writeFile('ovl.txt', lines.join('\n'));
-      temp.push('ovl.txt');
-    }
-
-    // 4) Sonidos
-    setProgress((shots.length + 2) / steps, 'Añadiendo sonidos…');
+    // 3) Sonidos
+    setProgress((shots.length + 1) / steps, 'Añadiendo sonidos…');
     const events = soundEvents(instances);
     if (settings.whoosh === '1') tl.body.forEach((s) => { if (s.t0 > 0) events.push({ t: s.t0, kind: 'whoosh' }); });
     await ffmpeg.writeFile('fx.wav', await renderFx(total, events));
     temp.push('fx.wav');
+    const args = ['-hide_banner', '-i', 'video.mp4', '-i', 'fx.wav'];
     if (wantOrig) {
       await ffmpeg.writeFile('alist.txt', shots.map((_, i) => `file 'a${i}.wav'`).join('\n'));
       temp.push('alist.txt');
       await runOrThrow(['-hide_banner', '-f', 'concat', '-safe', '0', '-i', 'alist.txt', '-c', 'copy', 'orig.wav'], 'unir audio');
       temp.push('orig.wav');
-    }
-
-    // 5) Montaje final
-    setProgress((shots.length + 3) / steps, 'Montaje final…');
-    const onProg = ({ progress }) => { if (progress >= 0 && progress <= 1) setProgress((shots.length + 3 + progress) / steps, 'Montaje final…'); };
-    ffmpeg.on('progress', onProg);
-    const args = ['-hide_banner', '-i', 'video.mp4'];
-    let idx = 1, fc = '';
-    let vmap = '0:v';
-    if (hasOverlay) {
-      args.push('-f', 'concat', '-safe', '0', '-i', 'ovl.txt');
-      fc += `[${idx}:v]fps=${FPS},format=rgba[ov];[0:v][ov]overlay=0:0:eof_action=pass:format=auto,format=yuv420p[v]`;
-      vmap = '[v]'; idx++;
-    }
-    const fxIdx = idx++;
-    args.push('-i', 'fx.wav');
-    let amap = `${fxIdx}:a`;
-    if (wantOrig) {
-      const oIdx = idx++;
-      args.push('-i', 'orig.wav');
-      fc += `${fc ? ';' : ''}[${fxIdx}:a][${oIdx}:a]amix=inputs=2:duration=first:normalize=0[a]`;
-      amap = '[a]';
-    }
-    if (fc) args.push('-filter_complex', fc);
-    args.push('-map', vmap, '-map', amap);
-    if (hasOverlay) args.push('-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '20', '-r', String(FPS));
-    else args.push('-c:v', 'copy');
-    args.push('-c:a', 'aac', '-b:a', '160k', '-t', total.toFixed(3), '-movflags', '+faststart', 'out.mp4');
-    try { await runOrThrow(args, 'montaje final'); } finally { ffmpeg.off('progress', onProg); }
+      args.push('-i', 'orig.wav', '-filter_complex', '[1:a][2:a]amix=inputs=2:duration=first:normalize=0[a]', '-map', '0:v', '-map', '[a]');
+    } else args.push('-map', '0:v', '-map', '1:a');
+    // El vídeo se copia tal cual: no se vuelve a comprimir
+    args.push('-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-t', total.toFixed(3), '-movflags', '+faststart', 'out.mp4');
+    await runOrThrow(args, 'montaje final');
     temp.push('out.mp4');
 
     const data = await ffmpeg.readFile('out.mp4');
@@ -1094,7 +1107,7 @@ async function render() {
     if (v.src) URL.revokeObjectURL(v.src);
     v.src = URL.createObjectURL(resultFile);
     $('resultCard').hidden = false;
-    setProgress(1, `¡Listo! ${total.toFixed(1)} s · ${tl.intro.length} flashes de intro + ${tl.body.length} planos`);
+    setProgress(1, `¡Listo! ${out.w}×${out.h} · ${total.toFixed(1)} s · ${tl.intro.length} flashes + ${tl.body.length} planos`);
     $('resultCard').scrollIntoView({ behavior: 'smooth' });
   } catch (e) {
     console.error(e);
@@ -1138,6 +1151,16 @@ $('addClock').addEventListener('click', () => {
 });
 $('renderBtn').addEventListener('click', render);
 $('shareBtn').addEventListener('click', share);
+$('closeResult').addEventListener('click', () => {
+  const v = $('resultVideo');
+  v.pause();
+  if (v.src) URL.revokeObjectURL(v.src);
+  v.removeAttribute('src'); v.load();
+  resultFile = null;
+  $('resultCard').hidden = true;
+  $('progress').style.display = 'none';
+  $('progressText').style.display = 'none';
+});
 $('sortTime').addEventListener('click', () => { clips.sort((a, b) => (a.time?.sortKey || 0) - (b.time?.sortKey || 0)); renderClipList(); renderLayerUI(); });
 $('clearAll').addEventListener('click', () => { [...clips].forEach(removeClip); });
 fontsLoaded.then(() => drawStage());
@@ -1145,4 +1168,4 @@ renderLayerUI();
 startEngine().catch((e) => console.error(e));
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 
-window.__vloglab = { addFiles, addPhotos, render, buildTimeline, get clips() { return clips; }, get layers() { return layers; }, get resultFile() { return resultFile; }, settings };
+window.__vloglab = { addFiles, addPhotos, render, buildTimeline, outputSize, get clips() { return clips; }, get layers() { return layers; }, get resultFile() { return resultFile; }, settings };

@@ -142,7 +142,18 @@
     </div>
     <p class="hint">Auto: 2–3 si el clip tiene movimiento, 1 si es un plano quieto.</p>
 
-    <span class="opt-label">Zoom en el 2º trozo seguido del mismo clip</span>
+    <span class="opt-label">Calidad</span>
+    <div class="seg" data-key="quality">
+      <button data-v="hd">Máxima (como tus clips)</button><button data-v="fast">Rápida (720p)</button>
+    </div>
+
+    <span class="opt-label">Encuadre</span>
+    <div class="seg" data-key="fit">
+      <button data-v="cover">Llenar pantalla</button><button data-v="contain">Vídeo completo</button>
+    </div>
+    <p class="hint">«Vídeo completo» no recorta nada (si un clip no es vertical, salen bandas negras).</p>
+
+    <span class="opt-label">Zoom suave en el 2º trozo seguido del mismo clip</span>
     <div class="seg" data-key="zoomAlt">
       <button data-v="1">Sí</button><button data-v="0">No</button>
     </div>
@@ -198,7 +209,10 @@
   </section>
 
   <section class="card result" id="resultCard" hidden>
-    <h2>Tu vlog</h2>
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
+      <h2 style="margin:0">Tu vlog</h2>
+      <button class="ghost" id="closeResult" aria-label="Cerrar el vídeo">✕ Cerrar</button>
+    </div>
     <video id="resultVideo" controls playsinline></video>
     <div class="row">
       <button class="primary" id="shareBtn">Compartir / Guardar</button>
@@ -216,7 +230,8 @@
     <ul class="tips">
       <li>Graba clips con algo de movimiento: la app busca los momentos con más acción.</li>
       <li>Graba cada momento varias veces y con la misma luz.</li>
-      <li>Para que vaya más rápido: Ajustes → Cámara → Grabar vídeo → <b>1080p a 30 fps</b>.</li>
+      <li><b>Si un clip sale «en baja calidad»</b>: el iPhone lo comprimió al elegirlo. Prueba a elegir los clips desde la app <b>Archivos</b> (guárdalos antes ahí con Compartir → Guardar en Archivos), así llegan con su calidad original.</li>
+      <li>Para que vaya más rápido sin perder calidad visible: Ajustes → Cámara → Grabar vídeo → <b>1080p a 30 fps</b>.</li>
       <li>Mantén la app abierta mientras crea el vídeo.</li>
     </ul>
   </section>
