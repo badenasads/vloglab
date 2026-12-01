@@ -1058,12 +1058,7 @@ function outputSize() {
   return { w, h: Math.round((w * 16) / 9 / 2) * 2, crf: '16', preset: 'superfast' };
 }
 
-async function render() {
-  if (busy) return;
-  busy = true; updateRenderBtn();
-  $('errorCard').hidden = true;
-  let wakeLock = null;
-  try { wakeLock = await navigator.wakeLock?.request('screen'); } catch {}
+async function renderOnce() {
   const temp = [];
   try {
     setProgress(0, 'Preparando…');
@@ -1177,15 +1172,57 @@ async function render() {
     $('resultCard').hidden = false;
     setProgress(1, `¡Listo! ${out.w}×${out.h} · ${total.toFixed(1)} s · ${tl.intro.length} flashes + ${tl.body.length} planos`);
     $('resultCard').scrollIntoView({ behavior: 'smooth' });
-  } catch (e) {
-    console.error(e);
-    $('errorCard').hidden = false;
-    $('errorText').textContent = `Algo ha fallado: ${e.message}`;
-    $('errorLog').textContent = e.log || logLines.slice(-40).join('\n') || String(e.stack || e);
-    $('progress').style.display = 'none';
-    $('progressText').style.display = 'none';
   } finally {
     for (const f of temp) await safeDelete(f);
+  }
+}
+
+// ---------- Reinicio del editor (memoria limpia) ----------
+let engineDirty = false;
+async function restartEngine() {
+  try { ffmpeg?.terminate(); } catch {}
+  ffmpeg = null; engineReady = null;
+  clips.forEach((c) => { c.inPath = null; });
+  $('engineDot').className = 'dot';
+  $('engineText').textContent = 'Reiniciando el editor…';
+  updateRenderBtn();
+  await startEngine();
+}
+const errText = (e) => (typeof e === 'string' ? e : e?.message || String(e));
+// Un «crash» es cuando el propio editor se rompe (normalmente por falta de memoria), no un error normal de ffmpeg.
+const isCrash = (e) => typeof e === 'string' || /memory|abort|oom|terminate|runtimeerror|unreachable|not loaded/i.test(errText(e));
+
+async function render() {
+  if (busy) return;
+  busy = true; updateRenderBtn();
+  $('errorCard').hidden = true;
+  let wakeLock = null;
+  try { wakeLock = await navigator.wakeLock?.request('screen'); } catch {}
+  try {
+    if (engineDirty) { setProgress(0, 'Preparando el editor…'); await restartEngine(); }
+    engineDirty = true;
+    try {
+      await renderOnce();
+    } catch (e) {
+      if (!isCrash(e)) throw e;
+      console.warn('El editor se ha roto, reintentando una vez:', e);
+      setProgress(0, 'Reintentando con la memoria limpia…');
+      await restartEngine();
+      await renderOnce();
+    }
+  } catch (e) {
+    console.error(e);
+    const msg = errText(e);
+    const crash = isCrash(e);
+    $('errorCard').hidden = false;
+    $('errorText').textContent = crash
+      ? `El editor se ha quedado sin memoria con estos vídeos.\nPrueba con Calidad «Rápida (720p)», con menos clips o con clips más cortos. Ya puedes volver a intentarlo.`
+      : `Algo ha fallado: ${msg}`;
+    $('errorLog').textContent = `${msg}\n\n${(e && e.log) || logLines.slice(-40).join('\n')}`;
+    $('progress').style.display = 'none';
+    $('progressText').style.display = 'none';
+    if (crash) restartEngine().catch(() => {});
+  } finally {
     try { await wakeLock?.release(); } catch {}
     busy = false; updateRenderBtn();
   }
@@ -1236,4 +1273,4 @@ renderLayerUI();
 startEngine().catch((e) => console.error(e));
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 
-window.__vloglab = { addFiles, addPhotos, render, buildTimeline, outputSize, get clips() { return clips; }, get layers() { return layers; }, get resultFile() { return resultFile; }, settings };
+window.__vloglab = { addFiles, addPhotos, render, buildTimeline, outputSize, crash: () => ffmpeg.terminate(), get clips() { return clips; }, get layers() { return layers; }, get resultFile() { return resultFile; }, settings };

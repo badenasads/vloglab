@@ -1,5 +1,5 @@
 // Guarda la app (y el editor de 32 MB) en el móvil para que cargue rápido y sin conexión.
-const CACHE = 'vloglab-v4';
+const CACHE = 'vloglab-v5';
 const ASSETS = ['./', 'index.html', 'app.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/apple-touch-icon.png',
   'vendor/ffmpeg/index.js', 'vendor/ffmpeg/classes.js', 'vendor/ffmpeg/worker.js', 'vendor/ffmpeg/const.js',
   'vendor/ffmpeg/errors.js', 'vendor/ffmpeg/utils.js', 'vendor/ffmpeg/types.js', 'vendor/ffmpeg/empty.mjs',
